@@ -2,7 +2,7 @@ import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.aware.SplitModeAware
 
-group = "org.jetbrains.plugins.template"
+group = "top.gorojack"
 version = "1.0"
 
 val intellijPlatformVersion = providers.gradleProperty("intellijPlatformVersion").get()
@@ -27,7 +27,7 @@ dependencies {
         intellijIdea(intellijPlatformVersion)
 
         pluginModule(implementation(project(":shared")))
-        pluginModule(implementation(project(":frontend")))
+        pluginModule(implementation(project(":imageviewer")))
         pluginModule(implementation(project(":backend")))
         testFramework(TestFrameworkType.Platform)
     }
