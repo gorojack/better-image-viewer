@@ -346,14 +346,17 @@ class BetterImageFileEditor(
         helpItem(panel, constraints, "Right click", "Cancel picker mode.")
         helpItem(panel, constraints, "R", "Switch between HEX and RGB/RGBA.")
 
-        JBPopupFactory.getInstance()
+        val popup = JBPopupFactory.getInstance()
             .createComponentPopupBuilder(panel, null)
             .setTitle("Better Image Viewer Help")
             .setResizable(false)
             .setMovable(true)
             .setRequestFocus(false)
             .createPopup()
-            .showInCenterOf(component)
+        val preferredSize = panel.preferredSize
+        val x = ((component.width - preferredSize.width) / 2).coerceAtLeast(0)
+        val y = ((component.height - preferredSize.height) / 2).coerceAtLeast(0)
+        popup.show(RelativePoint(component, Point(x, y)))
     }
 
     private fun helpSection(panel: JBPanel<*>, constraints: GridBagConstraints, title: String) {
