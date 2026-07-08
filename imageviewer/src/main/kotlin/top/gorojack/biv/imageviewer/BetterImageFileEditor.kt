@@ -262,6 +262,33 @@ class BetterImageFileEditor(
             add(ImageViewerAction("Actual size", icon("actualSize.svg")) { canvas.actualSize() })
             add(ImageViewerAction("Fit image to window", icon("fit.svg")) { canvas.fitToWindow() })
             addSeparator()
+            add(ImageViewerAction("Rotate left 90°", icon("rotateLeft90.svg")) {
+                canvas.rotateCounterclockwise()
+            })
+            add(ImageViewerAction("Rotate right 90°", icon("rotateRight90.svg")) {
+                canvas.rotateClockwise()
+            })
+            add(ImageViewerAction("Rotate 180°", icon("rotate180.svg")) {
+                canvas.rotate180()
+            })
+            add(ImageViewerAction("Reset rotation", icon("resetRotation.svg")) {
+                canvas.resetRotation()
+            })
+            add(object : ImageViewerToggleAction("Flip horizontally", icon("flipHorizontal.svg")) {
+                override fun isSelected(e: AnActionEvent): Boolean = canvas.flipHorizontal
+
+                override fun setSelected(e: AnActionEvent, state: Boolean) {
+                    canvas.flipHorizontal = state
+                }
+            })
+            add(object : ImageViewerToggleAction("Flip vertically", icon("flipVertical.svg")) {
+                override fun isSelected(e: AnActionEvent): Boolean = canvas.flipVertical
+
+                override fun setSelected(e: AnActionEvent, state: Boolean) {
+                    canvas.flipVertical = state
+                }
+            })
+            addSeparator()
             add(object : DumbAwareAction("Help", null, icon("help.svg")) {
                 override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
@@ -340,6 +367,10 @@ class BetterImageFileEditor(
         helpSection(panel, constraints, "Keyboard")
         helpItem(panel, constraints, "Arrow keys", "Move the viewport.")
         helpItem(panel, constraints, "Shift + arrows", "Move the viewport faster.")
+
+        helpSection(panel, constraints, "Image")
+        helpItem(panel, constraints, "Rotate", "Rotate the displayed image without changing the file.")
+        helpItem(panel, constraints, "Flip", "Mirror the displayed image horizontally or vertically.")
 
         helpSection(panel, constraints, "Color Picker")
         helpItem(panel, constraints, "Left click", "Copy the current color and exit picker mode.")
@@ -452,7 +483,24 @@ private class ImageCanvas(
         set(value) {
             field = value
             filteredImage = null
+            transformedImage = null
             repaint()
+        }
+    var flipHorizontal: Boolean = false
+        set(value) {
+            if (field == value) return
+            transformKeepingCenter {
+                field = value
+                transformedImage = null
+            }
+        }
+    var flipVertical: Boolean = false
+        set(value) {
+            if (field == value) return
+            transformKeepingCenter {
+                field = value
+                transformedImage = null
+            }
         }
     var colorPickerMode: Boolean = false
         set(value) {
@@ -482,6 +530,8 @@ private class ImageCanvas(
     private var dragOffsetY = 0.0
     private var middleButtonDragging = false
     private var filteredImage: BufferedImage? = null
+    private var transformedImage: BufferedImage? = null
+    private var rotationQuadrants = 0
     private var panAnimation: Timer? = null
     private val activePanDirections = mutableMapOf<PanDirection, Boolean>()
     private var colorPickerPoint: Point? = null
@@ -643,11 +693,40 @@ private class ImageCanvas(
     fun fitToWindow() {
         if (width <= 0 || height <= 0) return
         stopPanAnimation()
-        scale = min(width.toDouble() / source.width, height.toDouble() / source.height)
+        scale = min(width.toDouble() / imageWidth(), height.toDouble() / imageHeight())
         centerImage()
         userChangedViewport = true
         onViewportChanged?.invoke()
         repaint()
+    }
+
+    fun rotateClockwise() {
+        transformKeepingCenter {
+            rotationQuadrants = Math.floorMod(rotationQuadrants + 1, 4)
+            transformedImage = null
+        }
+    }
+
+    fun rotateCounterclockwise() {
+        transformKeepingCenter {
+            rotationQuadrants = Math.floorMod(rotationQuadrants + 3, 4)
+            transformedImage = null
+        }
+    }
+
+    fun rotate180() {
+        transformKeepingCenter {
+            rotationQuadrants = Math.floorMod(rotationQuadrants + 2, 4)
+            transformedImage = null
+        }
+    }
+
+    fun resetRotation() {
+        if (rotationQuadrants == 0) return
+        transformKeepingCenter {
+            rotationQuadrants = 0
+            transformedImage = null
+        }
     }
 
     private fun setPanDirection(direction: PanDirection, pressed: Boolean, fast: Boolean) {
@@ -676,10 +755,10 @@ private class ImageCanvas(
     }
 
     private fun fitWidth() {
-        if (width <= 0 || source.width <= 0) return
-        scale = width.toDouble() / source.width
+        if (width <= 0 || imageWidth() <= 0) return
+        scale = width.toDouble() / imageWidth()
         offsetX = 0.0
-        offsetY = (height - source.height * scale) / 2.0
+        offsetY = (height - imageHeight() * scale) / 2.0
         clampOffsets()
         onViewportChanged?.invoke()
         repaint()
@@ -714,9 +793,26 @@ private class ImageCanvas(
     }
 
     private fun centerImage() {
-        offsetX = (width - source.width * scale) / 2.0
-        offsetY = (height - source.height * scale) / 2.0
+        offsetX = (width - imageWidth() * scale) / 2.0
+        offsetY = (height - imageHeight() * scale) / 2.0
         clampOffsets()
+    }
+
+    private fun transformKeepingCenter(updateTransform: () -> Unit) {
+        stopPanAnimation()
+        val centerSource = sourcePixelAt(width / 2.0, height / 2.0)
+        updateTransform()
+        if (centerSource == null) {
+            centerImage()
+        } else {
+            val imagePoint = sourceToImagePixel(centerSource.x, centerSource.y)
+            offsetX = width / 2.0 - (imagePoint.x + 0.5) * scale
+            offsetY = height / 2.0 - (imagePoint.y + 0.5) * scale
+            clampOffsets()
+        }
+        userChangedViewport = true
+        onViewportChanged?.invoke()
+        repaint()
     }
 
     private fun clampOffsets() {
@@ -726,8 +822,8 @@ private class ImageCanvas(
     }
 
     private fun clampedOffsets(x: Double, y: Double): Pair<Double, Double> {
-        val scaledWidth = source.width * scale
-        val scaledHeight = source.height * scale
+        val scaledWidth = imageWidth() * scale
+        val scaledHeight = imageHeight() * scale
         return Pair(
             clamp(x, width - scaledWidth - EDGE_BUFFER, EDGE_BUFFER),
             clamp(y, height - scaledHeight - EDGE_BUFFER, EDGE_BUFFER)
@@ -777,8 +873,8 @@ private class ImageCanvas(
                 imageBounds.y + imageBounds.height,
                 0,
                 0,
-                source.width,
-                source.height,
+                imageWidth(),
+                imageHeight(),
                 null
             )
             if (showPixelGrid) {
@@ -793,8 +889,8 @@ private class ImageCanvas(
     private fun scaledImageBounds(): Rectangle {
         val x1 = floor(offsetX).toInt()
         val y1 = floor(offsetY).toInt()
-        val x2 = ceil(offsetX + source.width * scale).toInt()
-        val y2 = ceil(offsetY + source.height * scale).toInt()
+        val x2 = ceil(offsetX + imageWidth() * scale).toInt()
+        val y2 = ceil(offsetY + imageHeight() * scale).toInt()
         return Rectangle(x1, y1, max(1, x2 - x1), max(1, y2 - y1))
     }
 
@@ -825,8 +921,8 @@ private class ImageCanvas(
         g.color = ImageViewerTheme.pixelGridColor()
         val left = max(0, floor((-offsetX) / scale).toInt())
         val top = max(0, floor((-offsetY) / scale).toInt())
-        val right = min(source.width, ceil((width - offsetX) / scale).toInt())
-        val bottom = min(source.height, ceil((height - offsetY) / scale).toInt())
+        val right = min(imageWidth(), ceil((width - offsetX) / scale).toInt())
+        val bottom = min(imageHeight(), ceil((height - offsetY) / scale).toInt())
         for (x in left..right) {
             val viewX = (offsetX + x * scale).roundToInt()
             g.drawLine(viewX, (offsetY + top * scale).roundToInt(), viewX, (offsetY + bottom * scale).roundToInt())
@@ -846,6 +942,21 @@ private class ImageCanvas(
     }
 
     private fun displayImage(): BufferedImage {
+        if (!hasTransform()) return channelImage()
+        transformedImage?.let { return it }
+        val base = channelImage()
+        val output = BufferedImage(imageWidth(), imageHeight(), BufferedImage.TYPE_INT_ARGB)
+        for (y in 0 until output.height) {
+            for (x in 0 until output.width) {
+                val sourcePoint = imageToSourcePixel(x, y)
+                output.setRGB(x, y, base.getRGB(sourcePoint.x, sourcePoint.y))
+            }
+        }
+        transformedImage = output
+        return output
+    }
+
+    private fun channelImage(): BufferedImage {
         if (channels == Channels()) return source
         filteredImage?.let { return it }
         val output = BufferedImage(source.width, source.height, BufferedImage.TYPE_INT_ARGB)
@@ -863,6 +974,51 @@ private class ImageCanvas(
         return output
     }
 
+    private fun hasTransform(): Boolean {
+        return rotationQuadrants != 0 || flipHorizontal || flipVertical
+    }
+
+    private fun imageWidth(): Int {
+        return if (rotationQuadrants % 2 == 0) source.width else source.height
+    }
+
+    private fun imageHeight(): Int {
+        return if (rotationQuadrants % 2 == 0) source.height else source.width
+    }
+
+    private fun sourcePixelAt(viewX: Double, viewY: Double): Point? {
+        val imageX = floor((viewX - offsetX) / scale).toInt()
+        val imageY = floor((viewY - offsetY) / scale).toInt()
+        if (imageX !in 0 until imageWidth() || imageY !in 0 until imageHeight()) return null
+        return imageToSourcePixel(imageX, imageY)
+    }
+
+    private fun imageToSourcePixel(imageX: Int, imageY: Int): Point {
+        val rotatedWidth = if (rotationQuadrants % 2 == 0) source.width else source.height
+        val rotatedHeight = if (rotationQuadrants % 2 == 0) source.height else source.width
+        val rotatedX = if (flipHorizontal) rotatedWidth - 1 - imageX else imageX
+        val rotatedY = if (flipVertical) rotatedHeight - 1 - imageY else imageY
+        return when (rotationQuadrants) {
+            1 -> Point(rotatedY, source.height - 1 - rotatedX)
+            2 -> Point(source.width - 1 - rotatedX, source.height - 1 - rotatedY)
+            3 -> Point(source.width - 1 - rotatedY, rotatedX)
+            else -> Point(rotatedX, rotatedY)
+        }
+    }
+
+    private fun sourceToImagePixel(sourceX: Int, sourceY: Int): Point {
+        val rotatedWidth = if (rotationQuadrants % 2 == 0) source.width else source.height
+        val rotatedPoint = when (rotationQuadrants) {
+            1 -> Point(source.height - 1 - sourceY, sourceX)
+            2 -> Point(source.width - 1 - sourceX, source.height - 1 - sourceY)
+            3 -> Point(sourceY, source.width - 1 - sourceX)
+            else -> Point(sourceX, sourceY)
+        }
+        val imageX = if (flipHorizontal) rotatedWidth - 1 - rotatedPoint.x else rotatedPoint.x
+        val imageY = if (flipVertical) imageHeight() - 1 - rotatedPoint.y else rotatedPoint.y
+        return Point(imageX, imageY)
+    }
+
     private fun publishPixel(e: MouseEvent) {
         val pixel = pixelAt(e)
         onPixelHover?.invoke(pixel)
@@ -876,10 +1032,11 @@ private class ImageCanvas(
     }
 
     private fun pixelAt(e: MouseEvent): PixelInfo? {
-        val x = floor((e.x - offsetX) / scale).toInt()
-        val y = floor((e.y - offsetY) / scale).toInt()
-        return if (x in 0 until source.width && y in 0 until source.height) {
-            PixelInfo(x, y, source.getRGB(x, y))
+        val imageX = floor((e.x - offsetX) / scale).toInt()
+        val imageY = floor((e.y - offsetY) / scale).toInt()
+        return if (imageX in 0 until imageWidth() && imageY in 0 until imageHeight()) {
+            val sourcePoint = imageToSourcePixel(imageX, imageY)
+            PixelInfo(sourcePoint.x, sourcePoint.y, source.getRGB(sourcePoint.x, sourcePoint.y))
         } else {
             null
         }

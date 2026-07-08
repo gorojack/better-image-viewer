@@ -3,7 +3,7 @@ import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.aware.SplitModeAware
 
 group = "top.gorojack"
-version = "1.1"
+version = "1.2"
 
 val intellijPlatformVersion = providers.gradleProperty("intellijPlatformVersion").get()
 
