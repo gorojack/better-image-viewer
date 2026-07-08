@@ -10,10 +10,13 @@
             without leaving the editor.
         </p>
         <ul>
-            <li>Zoom, pan, fit to window, and jump back to actual size.</li>
+            <li>Open common image formats in a dedicated Better Image Viewer editor.</li>
+            <li>Zoom, pan, fit to window, jump back to actual size, and move the viewport with the keyboard.</li>
+            <li>Rotate images left or right by 90 degrees, rotate by 180 degrees, reset rotation, and flip horizontally or vertically.</li>
             <li>Inspect pixel position and color values directly under the cursor.</li>
-            <li>Copy colors with the built-in color picker.</li>
+            <li>Copy HEX or RGB values with the built-in color picker.</li>
             <li>Toggle checkerboard background, pixel grid, and color channels.</li>
+            <li>View image metadata including resolution, format, bit depth, and file size.</li>
         </ul>
     ]]></description>
 
