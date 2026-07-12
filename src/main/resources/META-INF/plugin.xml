@@ -12,6 +12,7 @@
         <ul>
             <li>Open common image formats in a dedicated Better Image Viewer editor.</li>
             <li>Zoom, pan, fit to window, jump back to actual size, and move the viewport with the keyboard.</li>
+            <li>Use the canvas context menu for file copy/cut, absolute or relative path copying, and common image actions.</li>
             <li>Rotate images left or right by 90 degrees, rotate by 180 degrees, reset rotation, and flip horizontally or vertically.</li>
             <li>Inspect pixel position and color values directly under the cursor.</li>
             <li>Copy HEX or RGB values with the built-in color picker.</li>

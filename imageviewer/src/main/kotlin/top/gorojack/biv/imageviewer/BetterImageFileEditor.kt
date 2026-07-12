@@ -4,6 +4,8 @@ package top.gorojack.biv.imageviewer
 
 import com.intellij.ide.structureView.StructureViewBuilder
 import com.intellij.codeHighlighting.BackgroundEditorHighlighter
+import com.intellij.ide.CopyPasteDelegator
+import com.intellij.ide.DataManager
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorLocation
 import com.intellij.openapi.fileEditor.FileEditorState
@@ -19,8 +21,13 @@ import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
+import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBLabel
@@ -54,6 +61,7 @@ import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.beans.PropertyChangeListener
 import java.io.ByteArrayInputStream
+import java.nio.file.Path
 import java.text.DecimalFormat
 import javax.imageio.ImageIO
 import javax.imageio.stream.ImageInputStream
@@ -61,6 +69,7 @@ import javax.swing.AbstractAction
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.KeyStroke
+import javax.swing.JPopupMenu
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.UIManager
@@ -76,6 +85,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import top.gorojack.biv.ImageViewerRpcApi
 import top.gorojack.biv.RemoteImageDataDto
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiManager
 
 class BetterImageFileEditor(
     private val project: Project,
@@ -152,13 +164,14 @@ class BetterImageFileEditor(
 
     private fun showImage(loadedImageData: ImageData) {
         imageData = loadedImageData
-        canvas = ImageCanvas(imageData.image, imageData.hasAlpha)
+        canvas = ImageCanvas(project, file, imageData.image, imageData.hasAlpha)
         resolutionLabel.text = "${imageData.image.width} x ${imageData.image.height}"
         formatLabel.text = imageData.format
         bitDepthLabel.text = "${imageData.image.colorModel.pixelSize}-bit"
         sizeLabel.text = formatFileSize(imageData.fileSize)
         canvas.onPixelHover = { pixel -> updatePixelStatus(pixel) }
         canvas.onViewportChanged = { updateZoomButtons() }
+        canvas.contextMenuFactory = { createCanvasContextMenu() }
 
         component.add(createToolbar(), BorderLayout.NORTH)
         component.add(canvas, BorderLayout.CENTER)
@@ -306,6 +319,92 @@ class BetterImageFileEditor(
                 component.isOpaque = false
             }
             .component
+    }
+
+    private fun createCanvasContextMenu(): JPopupMenu {
+        val group = DefaultActionGroup().apply {
+            add(ImageViewerAction("Cut", null) { canvas.cutFile() })
+            add(ImageViewerAction("Copy", null) { canvas.copyFile() })
+            add(DefaultActionGroup("Copy path", true).apply {
+                add(ImageViewerAction("Absolute path", null) { copyTextToClipboard(file.path) })
+                add(ImageViewerAction("Relative path", null) { copyTextToClipboard(relativeFilePath()) })
+            })
+            addSeparator()
+            add(ImageViewerAction("Normal mode", icon("normal.svg")) {
+                canvas.dragMode = false
+            })
+            add(object : ImageViewerAction("Drag mode", icon("drag.svg"), { canvas.dragMode = true }) {
+                override fun update(e: AnActionEvent) {
+                    super.update(e)
+                    e.presentation.isEnabled = !canvas.colorPickerMode
+                }
+            })
+            addSeparator()
+            add(object : ImageViewerToggleAction("Chessboard", icon("chessboard.svg")) {
+                override fun isSelected(e: AnActionEvent): Boolean = canvas.showChessboard
+
+                override fun setSelected(e: AnActionEvent, state: Boolean) {
+                    canvas.showChessboard = state
+                }
+            })
+            add(object : ImageViewerToggleAction("Pixel grid", icon("grid.svg")) {
+                override fun isSelected(e: AnActionEvent): Boolean = canvas.showPixelGrid
+
+                override fun setSelected(e: AnActionEvent, state: Boolean) {
+                    canvas.showPixelGrid = state
+                }
+            })
+            add(createChannelActionGroup())
+            add(ImageViewerAction("Color picker", icon("colorPicker.svg")) {
+                canvas.colorPickerMode = true
+            })
+            addSeparator()
+            add(ImageViewerAction("Zoom in", icon("zoomIn.svg")) { canvas.zoomBy(1.25) })
+            add(ImageViewerAction("Zoom out", icon("zoomOut.svg")) { canvas.zoomBy(0.8) })
+            add(ImageViewerAction("Actual size", icon("actualSize.svg")) { canvas.actualSize() })
+            add(ImageViewerAction("Fit image to window", icon("fit.svg")) { canvas.fitToWindow() })
+            addSeparator()
+            add(ImageViewerAction("Rotate left 90°", icon("rotateLeft90.svg")) {
+                canvas.rotateCounterclockwise()
+            })
+            add(ImageViewerAction("Rotate right 90°", icon("rotateRight90.svg")) {
+                canvas.rotateClockwise()
+            })
+            add(ImageViewerAction("Rotate 180°", icon("rotate180.svg")) {
+                canvas.rotate180()
+            })
+            add(ImageViewerAction("Reset rotation", icon("resetRotation.svg")) {
+                canvas.resetRotation()
+            })
+            add(object : ImageViewerToggleAction("Flip horizontally", icon("flipHorizontal.svg")) {
+                override fun isSelected(e: AnActionEvent): Boolean = canvas.flipHorizontal
+
+                override fun setSelected(e: AnActionEvent, state: Boolean) {
+                    canvas.flipHorizontal = state
+                }
+            })
+            add(object : ImageViewerToggleAction("Flip vertically", icon("flipVertical.svg")) {
+                override fun isSelected(e: AnActionEvent): Boolean = canvas.flipVertical
+
+                override fun setSelected(e: AnActionEvent, state: Boolean) {
+                    canvas.flipVertical = state
+                }
+            })
+        }
+        return ActionManager.getInstance()
+            .createActionPopupMenu("BetterImageViewer.ContextMenu", group)
+            .component
+    }
+
+    private fun copyTextToClipboard(text: String) {
+        CopyPasteManager.getInstance().setContents(StringSelection(text))
+    }
+
+    private fun relativeFilePath(): String {
+        val basePath = project.basePath ?: return file.path
+        return runCatching {
+            Path.of(basePath).relativize(Path.of(file.path)).toString()
+        }.getOrDefault(file.path)
     }
 
     private fun createChannelActionGroup(): DefaultActionGroup {
@@ -456,9 +555,12 @@ class BetterImageFileEditor(
 }
 
 private class ImageCanvas(
+    private val project: Project,
+    private val file: VirtualFile,
     private val source: BufferedImage,
     private val sourceHasAlpha: Boolean
-) : JBPanel<ImageCanvas>() {
+) : JBPanel<ImageCanvas>(), UiDataProvider {
+    private val copyPasteSupport = CopyPasteDelegator(project, this)
     var onPixelHover: ((PixelInfo?) -> Unit)? = null
     var onViewportChanged: (() -> Unit)? = null
     var onColorPickerModeChanged: (() -> Unit)? = null
@@ -519,6 +621,7 @@ private class ImageCanvas(
             onColorPickerModeChanged?.invoke()
             repaint()
         }
+    var contextMenuFactory: (() -> JPopupMenu)? = null
 
     private var scale = 1.0
     private var offsetX = 0.0
@@ -532,6 +635,7 @@ private class ImageCanvas(
     private var filteredImage: BufferedImage? = null
     private var transformedImage: BufferedImage? = null
     private var rotationQuadrants = 0
+    private var suppressContextMenuRelease = false
     private var panAnimation: Timer? = null
     private val activePanDirections = mutableMapOf<PanDirection, Boolean>()
     private var colorPickerPoint: Point? = null
@@ -564,11 +668,15 @@ private class ImageCanvas(
                             }
                             colorPickerMode = false
                         }
-                        MouseEvent.BUTTON3 -> colorPickerMode = false
+                        MouseEvent.BUTTON3 -> {
+                            suppressContextMenuRelease = true
+                            colorPickerMode = false
+                        }
                     }
                     e.consume()
                     return
                 }
+                if (showContextMenuIfNeeded(e)) return
                 if ((dragMode && e.button == MouseEvent.BUTTON1) || e.button == MouseEvent.BUTTON2) {
                     stopPanAnimation()
                     dragStart = e.point
@@ -595,7 +703,15 @@ private class ImageCanvas(
             }
 
             override fun mouseReleased(e: MouseEvent) {
+                if (suppressContextMenuRelease) {
+                    suppressContextMenuRelease = false
+                    if (e.isPopupTrigger) {
+                        e.consume()
+                        return
+                    }
+                }
                 if (colorPickerMode) return
+                if (showContextMenuIfNeeded(e)) return
                 dragStart = null
                 middleButtonDragging = false
                 cursor = interactionCursor()
@@ -632,6 +748,50 @@ private class ImageCanvas(
         }
         bindKeyboardPanning()
         bindColorPickerKeys()
+    }
+
+    override fun uiDataSnapshot(sink: DataSink) {
+        sink.set(CommonDataKeys.PROJECT, project)
+        sink.set(CommonDataKeys.VIRTUAL_FILE, file)
+        sink.set(CommonDataKeys.VIRTUAL_FILE_ARRAY, arrayOf(file))
+        sink.set(PlatformDataKeys.CUT_PROVIDER, copyPasteSupport.cutProvider)
+        sink.set(PlatformDataKeys.COPY_PROVIDER, copyPasteSupport.copyProvider)
+        sink.lazy(CommonDataKeys.PSI_FILE) {
+            findPsiFile()
+        }
+        sink.lazy(CommonDataKeys.PSI_ELEMENT) {
+            findPsiFile()
+        }
+        sink.lazy(PlatformCoreDataKeys.PSI_ELEMENT_ARRAY) {
+            findPsiFile()?.let { arrayOf(it) } ?: PsiElement.EMPTY_ARRAY
+        }
+    }
+
+    fun cutFile() {
+        val dataContext = DataManager.getInstance().getDataContext(this)
+        val cutProvider = copyPasteSupport.cutProvider
+        if (cutProvider.isCutEnabled(dataContext)) {
+            cutProvider.performCut(dataContext)
+        }
+    }
+
+    fun copyFile() {
+        val dataContext = DataManager.getInstance().getDataContext(this)
+        val copyProvider = copyPasteSupport.copyProvider
+        if (copyProvider.isCopyEnabled(dataContext)) {
+            copyProvider.performCopy(dataContext)
+        }
+    }
+
+    private fun findPsiFile(): PsiFile? {
+        return if (file.isValid) PsiManager.getInstance(project).findFile(file) else null
+    }
+
+    private fun showContextMenuIfNeeded(e: MouseEvent): Boolean {
+        if (!e.isPopupTrigger) return false
+        contextMenuFactory?.invoke()?.show(this, e.x, e.y)
+        e.consume()
+        return true
     }
 
     private fun bindKeyboardPanning() {
@@ -1181,9 +1341,9 @@ private data class Channels(
 
 private data class PixelInfo(val x: Int, val y: Int, val argb: Int)
 
-private class ImageViewerAction(
+private open class ImageViewerAction(
     text: String,
-    icon: Icon,
+    icon: Icon?,
     private val action: () -> Unit
 ) : DumbAwareAction(text, null, icon) {
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
